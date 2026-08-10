@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0d10">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Foco Tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0b0d10; --card:#14181d; --line:#232a32;
+    --txt:#e8edf2; --dim:#8b97a5;
+    --ok:#22c55e; --bad:#ef4444; --warn:#f59e0b; --accent:#3b82f6;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:var(--font);
+       padding:max(16px,env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));
+       max-width:820px;margin:0 auto;-webkit-font-smoothing:antialiased}
+  h1{font-size:20px;margin:4px 0 2px;letter-spacing:-.02em}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+  .metric{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;position:relative;overflow:hidden}
+  .metric::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--dim)}
+  .metric.ok::before{background:var(--ok)} .metric.bad::before{background:var(--bad)}
+  .metric .lbl{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px}
+  .metric .val{font-size:28px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
+  .metric .val small{font-size:14px;font-weight:500;color:var(--dim);letter-spacing:0}
+  .metric .goal{font-size:11px;color:var(--dim);margin-top:5px}
+  .metric .badge{position:absolute;top:12px;right:12px;font-size:15px}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:22px 0 10px;font-weight:600}
+  canvas{max-height:190px}
+  table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+  th{text-align:right;color:var(--dim);font-weight:500;font-size:11px;text-transform:uppercase;
+     letter-spacing:.05em;padding:0 0 8px;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  td{text-align:right;padding:9px 0;border-bottom:1px solid var(--line)}
+  tr:last-child td{border-bottom:none}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .dim{color:var(--dim)}
+  label{display:block;font-size:12px;color:var(--dim);margin:0 0 6px}
+  input{width:100%;background:#0e1216;border:1px solid var(--line);color:var(--txt);
+        padding:11px 12px;border-radius:9px;font-size:16px;font-family:var(--font)}
+  input:focus{outline:none;border-color:var(--accent)}
+  button{width:100%;background:var(--accent);color:#fff;border:0;padding:13px;border-radius:9px;
+         font-size:15px;font-weight:600;margin-top:12px;font-family:var(--font)}
+  button:active{opacity:.75}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim);font-weight:500;font-size:13px;padding:10px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .msg{font-size:13px;margin-top:10px;text-align:center;min-height:18px}
+  .setup{display:none} .setup.show{display:block}
+  .hide{display:none}
+</style>
+</head>
+<body>
+
+<h1>Foco Tracker</h1>
+<div class="sub" id="range">Cargando…</div>
+
+<!-- ── Setup (solo la 1ra vez, se guarda en el dispositivo) ── -->
+<div class="card setup" id="setup">
+  <h2 style="margin-top:0">Configuración inicial</h2>
+  <div style="font-size:13px;color:var(--dim);margin-bottom:14px">
+    Se guarda solo en este dispositivo (localStorage). Nunca viaja al repo.
+  </div>
+  <label>Supabase URL</label>
+  <input id="cfgUrl" placeholder="https://xxxx.supabase.co" autocapitalize="off" autocorrect="off">
+  <label style="margin-top:12px">Publishable key</label>
+  <input id="cfgKey" placeholder="sb_publishable_…" autocapitalize="off" autocorrect="off">
+  <button onclick="saveCfg()">Guardar</button>
+</div>
+
+<div id="app" class="hide">
+
+  <!-- ── Metas binarias de la semana ── -->
+  <div class="grid">
+    <div class="metric" id="mRuns">
+      <div class="badge"></div>
+      <div class="lbl">Corridas</div>
+      <div class="val">–</div>
+      <div class="goal">Meta: 3 / semana</div>
+    </div>
+    <div class="metric" id="mPhone">
+      <div class="badge"></div>
+      <div class="lbl">IG + YouTube</div>
+      <div class="val">–</div>
+      <div class="goal">Meta: &lt; 6h / semana</div>
+    </div>
+  </div>
+
+  <!-- ── Secundarias ── -->
+  <div class="grid">
+    <div class="metric" id="mFocus">
+      <div class="lbl">Bloques de foco</div>
+      <div class="val">–</div>
+      <div class="goal">Base: 2 / semana</div>
+    </div>
+    <div class="metric" id="mSleep">
+      <div class="lbl">Sueño</div>
+      <div class="val">–</div>
+      <div class="goal">Consistencia &gt; promedio</div>
+    </div>
+  </div>
+
+  <h2>Pantalla por semana (h)</h2>
+  <div class="card"><canvas id="cPhone"></canvas></div>
+
+  <h2>Corridas y kilómetros</h2>
+  <div class="card"><canvas id="cRuns"></canvas></div>
+
+  <h2>Sueño: promedio y desviación</h2>
+  <div class="card"><canvas id="cSleep"></canvas></div>
+
+  <h2>Últimas semanas</h2>
+  <div class="card" style="overflow-x:auto">
+    <table>
+      <thead><tr>
+        <th>Semana</th><th>Corr.</th><th>Km</th><th>Pantalla</th><th>Foco</th><th>Sueño</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <!-- ── Respaldo manual: si el Atajo falla, no rompas la cadena ── -->
+  <h2>Registro manual (respaldo)</h2>
+  <div class="card">
+    <div class="row">
+      <div><label>Bloques de foco hoy</label><input id="inFocus" type="number" inputmode="numeric" min="0" max="12" placeholder="0"></div>
+      <div><label>Min. IG + YT hoy</label><input id="inPhone" type="number" inputmode="numeric" min="0" max="1440" placeholder="0"></div>
+    </div>
+    <button onclick="saveDay()">Guardar día</button>
+    <div class="row" style="margin-top:18px">
+      <div><label>Km corridos</label><input id="inKm" type="number" inputmode="decimal" step="0.1" min="0" placeholder="5.0"></div>
+      <div><label>Minutos</label><input id="inMin" type="number" inputmode="decimal" step="1" min="0" placeholder="30"></div>
+    </div>
+    <button onclick="saveRun()">Guardar corrida</button>
+    <div class="msg" id="msg"></div>
+    <button class="ghost" onclick="resetCfg()" style="margin-top:20px">Cambiar configuración</button>
+  </div>
+</div>
+
+<script>
+/* ─────────── Config ─────────── */
+const LS = 'focotracker.cfg';
+let CFG = null;
+
+function loadCfg(){
+  if (window.SUPABASE_CONFIG) return window.SUPABASE_CONFIG;   // config.js local (gitignored)
+  try { return JSON.parse(localStorage.getItem(LS)); } catch(e){ return null; }
+}
+function saveCfg(){
+  const url = document.getElementById('cfgUrl').value.trim().replace(/\/+$/,'');
+  const key = document.getElementById('cfgKey').value.trim();
+  if(!url || !key) return alert('Faltan datos');
+  localStorage.setItem(LS, JSON.stringify({url,key}));
+  location.reload();
+}
+function resetCfg(){ localStorage.removeItem(LS); location.reload(); }
+
+/* ─────────── REST helpers ─────────── */
+const H = () => ({ apikey: CFG.key, Authorization: 'Bearer ' + CFG.key, 'Content-Type': 'application/json' });
+
+async function api(path, opts={}){
+  const r = await fetch(CFG.url + '/rest/v1/' + path, { ...opts, headers: { ...H(), ...(opts.headers||{}) } });
+  if(!r.ok) throw new Error(await r.text());
+  return r.status === 204 ? null : r.json();
+}
+
+/* ─────────── Fechas ─────────── */
+const todayISO = () => new Date().toLocaleDateString('en-CA');           // YYYY-MM-DD hora local
+function mondayISO(d = new Date()){
+  const x = new Date(d);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));                        // lunes de esta semana
+  return x.toLocaleDateString('en-CA');
+}
+const fmtWeek = iso => {
+  const [y,m,d] = iso.split('-').map(Number);
+  return new Date(y, m-1, d).toLocaleDateString('es-PE',{day:'2-digit',month:'short'});
+};
+
+/* ─────────── Render ─────────── */
+const CH = {};
+function chart(id, cfg){ if(CH[id]) CH[id].destroy(); CH[id] = new Chart(document.getElementById(id), cfg); }
+
+const GRID  = { color:'#232a32' };
+const TICK  = { color:'#8b97a5', font:{size:10} };
+const BASE  = { responsive:true, maintainAspectRatio:false,
+                plugins:{legend:{labels:{color:'#8b97a5',font:{size:11},boxWidth:10}}},
+                scales:{ x:{grid:GRID,ticks:TICK}, y:{grid:GRID,ticks:TICK,beginAtZero:true} } };
+
+function setMetric(el, val, unit, good){
+  const n = document.getElementById(el);
+  n.querySelector('.val').innerHTML = val + (unit ? ' <small>'+unit+'</small>' : '');
+  if(good === null || good === undefined) return;
+  n.classList.toggle('ok', !!good);
+  n.classList.toggle('bad', !good);
+  const b = n.querySelector('.badge'); if(b) b.textContent = good ? '✓' : '✗';
+}
+
+async function render(){
+  const rows = await api('weekly_summary?select=*&order=week_start.desc&limit=12');
+  const wk   = mondayISO();
+  const cur  = rows.find(r => r.week_start === wk) || {};
+
+  document.getElementById('range').textContent =
+    'Semana del ' + fmtWeek(wk) + ' · actualizado ' + new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
+
+  /* Metas */
+  setMetric('mRuns',  (cur.runs ?? 0) + ' / 3', cur.km ? '· ' + cur.km + ' km' : '', (cur.runs ?? 0) >= 3);
+  const ph = cur.phone_hours;
+  setMetric('mPhone', ph == null ? '–' : ph, 'h', ph == null ? null : ph < 6);
+
+  /* Secundarias */
+  setMetric('mFocus', cur.focus_blocks ?? 0, 'bloques');
+  setMetric('mSleep', cur.avg_sleep_hours == null ? '–' : cur.avg_sleep_hours, 'h prom.');
+  if(cur.sleep_stddev != null)
+    document.querySelector('#mSleep .goal').textContent = 'Desviación: ±' + cur.sleep_stddev + 'h';
+
+  /* Charts (orden cronológico) */
+  const a = [...rows].reverse();
+  const L = a.map(r => fmtWeek(r.week_start));
+
+  chart('cPhone', { type:'line', data:{ labels:L, datasets:[
+      { label:'Horas', data:a.map(r=>r.phone_hours), borderColor:'#3b82f6',
+        backgroundColor:'rgba(59,130,246,.12)', fill:true, tension:.3, pointRadius:3, spanGaps:true },
+      { label:'Meta (6h)', data:a.map(()=>6), borderColor:'#ef4444',
+        borderDash:[5,4], pointRadius:0, fill:false }
+    ]}, options:BASE });
+
+  chart('cRuns', { type:'bar', data:{ labels:L, datasets:[
+      { label:'Corridas', data:a.map(r=>r.runs), backgroundColor:'#22c55e', borderRadius:4, yAxisID:'y' },
+      { type:'line', label:'Km', data:a.map(r=>r.km), borderColor:'#f59e0b',
+        tension:.3, pointRadius:3, yAxisID:'y1' }
+    ]}, options:{ ...BASE, scales:{
+        x:{grid:GRID,ticks:TICK},
+        y:{grid:GRID,ticks:{...TICK,stepSize:1},beginAtZero:true,suggestedMax:4},
+        y1:{position:'right',grid:{display:false},ticks:TICK,beginAtZero:true} } } });
+
+  chart('cSleep', { type:'line', data:{ labels:L, datasets:[
+      { label:'Horas prom.', data:a.map(r=>r.avg_sleep_hours), borderColor:'#a78bfa',
+        tension:.3, pointRadius:3, spanGaps:true },
+      { label:'Desviación', data:a.map(r=>r.sleep_stddev), borderColor:'#64748b',
+        borderDash:[4,3], tension:.3, pointRadius:0, spanGaps:true }
+    ]}, options:BASE });
+
+  /* Tabla */
+  document.getElementById('tbody').innerHTML = rows.map(r => `
+    <tr>
+      <td>${fmtWeek(r.week_start)}</td>
+      <td class="${r.meta_corridas?'ok':'bad'}">${r.runs}</td>
+      <td class="dim">${r.km ?? '–'}</td>
+      <td class="${r.phone_hours==null?'dim':(r.meta_pantalla?'ok':'bad')}">${r.phone_hours==null?'–':r.phone_hours+'h'}</td>
+      <td class="dim">${r.focus_blocks}</td>
+      <td class="dim">${r.avg_sleep_hours ?? '–'}</td>
+    </tr>`).join('') || '<tr><td colspan="6" class="dim">Sin datos todavía.</td></tr>';
+}
+
+/* ─────────── Escritura manual ─────────── */
+function flash(t, ok=true){
+  const m = document.getElementById('msg');
+  m.textContent = t; m.className = 'msg ' + (ok?'ok':'bad');
+  setTimeout(()=>{ m.textContent=''; }, 3000);
+}
+
+async function saveDay(){
+  const f = document.getElementById('inFocus').value;
+  const p = document.getElementById('inPhone').value;
+  if(f === '' && p === '') return flash('Nada que guardar', false);
+  const body = { log_date: todayISO() };
+  if(f !== '') body.focus_blocks  = +f;
+  if(p !== '') body.phone_minutes = +p;
+  try{
+    await api('daily_log', { method:'POST', headers:{ Prefer:'resolution=merge-duplicates' }, body: JSON.stringify(body) });
+    flash('Día guardado ✓'); document.getElementById('inFocus').value=''; document.getElementById('inPhone').value='';
+    render();
+  }catch(e){ flash('Error: ' + e.message, false); }
+}
+
+async function saveRun(){
+  const km = document.getElementById('inKm').value;
+  const mn = document.getElementById('inMin').value;
+  if(!km) return flash('Faltan los km', false);
+  try{
+    await api('runs', { method:'POST', body: JSON.stringify({
+      run_date: todayISO(), started_at: new Date().toISOString(),
+      distance_km:+km, duration_min: mn ? +mn : null, source:'manual' }) });
+    flash('Corrida guardada ✓'); document.getElementById('inKm').value=''; document.getElementById('inMin').value='';
+    render();
+  }catch(e){ flash('Error: ' + e.message, false); }
+}
+
+/* ─────────── Boot ─────────── */
+CFG = loadCfg();
+if(!CFG){
+  document.getElementById('setup').classList.add('show');
+  document.getElementById('range').textContent = 'Configura la conexión para empezar';
+}else{
+  document.getElementById('app').classList.remove('hide');
+  render().catch(e => { document.getElementById('range').textContent = 'Error: ' + e.message; });
+}
+</script>
+</body>
+</html>
